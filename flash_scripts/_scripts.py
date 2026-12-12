@@ -52,6 +52,11 @@ SCRIPT_STANDARD = FlashScript(
         step_ecu_reset,
         step_sleep_300ms,
     ],
+    # Full-module erase (e.g. VCSEC) runs for tens of seconds and signals progress
+    # via NRC 0x78 (ResponsePending); the per-frame wait must span the gap between
+    # keep-alives. 3 s (the default) was too short. This is a max-patience cap — the
+    # call returns as soon as the final response arrives — so it never slows a fast erase.
+    erase_timeout=30.0,
 )
 
 # vcfront / ibstcal (prog 1: standard flash only)

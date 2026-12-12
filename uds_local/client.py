@@ -529,12 +529,18 @@ class UdsSession:
         resp = self._send_raw(payload)
         self._check_positive(resp, _SID_WDBI)
 
-    def routine_control(self, routine_id: int, arg: bytes = b"", subtype: int = 0x01) -> bytes:
+    def routine_control(self, routine_id: int, arg: bytes = b"", subtype: int = 0x01,
+                        timeout_ms: float | None = None) -> bytes:
+        # timeout_ms overrides the default 2 s response wait (see _send_raw). A long
+        # routine (e.g. a full-module erase) replies with NRC 0x78 ResponsePending and
+        # the final 71 response can be seconds away; set_timeout() only adjusts the
+        # ISO-TP frame timeouts, not this wait, so the caller passes it explicitly.
         payload = [
             _SID_RC, subtype,
             (routine_id >> 8) & 0xFF, routine_id & 0xFF,
         ] + list(arg)
-        resp = self._send_raw(payload)
+        resp = (self._send_raw(payload) if timeout_ms is None
+                else self._send_raw(payload, timeout_ms))
         self._check_positive(resp, _SID_RC)
         # Positive response: 71 01 <routine high> <routine low> <result...>
         return bytes(resp[4:])

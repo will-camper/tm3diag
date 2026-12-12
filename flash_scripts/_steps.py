@@ -250,7 +250,8 @@ def step_erase(sess: UdsSession, ctx: FlashContext) -> None:
     ctx.display.set_detail(f"Erasing flash (RC 0xFF00  timeout={ctx.erase_timeout:.0f}s)...")
     sess.start_tester_present()
     try:
-        sess.routine_control(_RC_ERASE)
+        sess.set_timeout(ctx.erase_timeout)
+        sess.routine_control(_RC_ERASE, timeout_ms=ctx.erase_timeout * 1000)
     finally:
         sess.set_timeout(3.0)
         sess.stop_tester_present()
@@ -314,7 +315,7 @@ def _request_download_with_module_fallback(
         sess.start_tester_present()
         try:
             sess.set_timeout(ctx.erase_timeout)
-            sess.routine_control(_RC_ERASE)
+            sess.routine_control(_RC_ERASE, timeout_ms=ctx.erase_timeout * 1000)
         finally:
             sess.set_timeout(3.0)
             sess.stop_tester_present()
@@ -414,7 +415,11 @@ def step_transfer_loop_inter_shdr(sess: UdsSession, ctx: FlashContext) -> None:
             sess.security_access(ctx.security_level)
             sess.diagnostic_session(0x02)
             display.set_detail("[inter-SHDR] Re-erase...")
-            sess.routine_control(_RC_ERASE, b"\x01")
+            sess.set_timeout(ctx.erase_timeout)
+            try:
+                sess.routine_control(_RC_ERASE, b"\x01", timeout_ms=ctx.erase_timeout * 1000)
+            finally:
+                sess.set_timeout(3.0)
 
     display.set_detail(f"Transfer complete  {_bar(total_bytes, total_bytes)}")
 
