@@ -712,3 +712,53 @@ class TestWriteDid:
                                security=False)
         assert not any(c[0] == "security_access" for c in sess.calls)
         assert ("write_did", 0x0500, b"\x00") in sess.calls
+
+
+# A writable DID the application descriptor leaves unguarded (security_level 0)
+# but the bootloader actually gates -- models USAGE_ID (0xF01D): sl=0 in
+# c2000_configurable.odj, sl=5 at the UDSBoot bootloader. Without an override the
+# write is sent unauthenticated and the ECU rejects it.
+_USAGE = OdjEntry(
+    name="USAGE_ID", hex_id=0xF01D,
+    read=SubSpec(security_level=0, input={}, output={"USAGE_ID": _fs(16, 0)},
+                 input_size=0, output_size=2),
+    write=SubSpec(security_level=0, input={"USAGE_ID": _fs(16, 0)}, output={},
+                  input_size=2, output_size=0))
+
+
+def _usage_cfg():
+    return NodeConfig(name="PMR", request_can_id=0x1, response_can_id=0x2,
+                      security_algorithm="tesla_hash", security_buffer_size=16,
+                      security_kw={}, dids={"USAGE_ID": _USAGE})
+
+
+class TestWriteDidSecurityOverride:
+    def test_sl0_did_writes_unauthenticated_without_override(self):
+        """Baseline: a sl=0 write runs no SecurityAccess (why the override exists)."""
+        sess = FakeSession()
+        odin_service.write_did(sess, _usage_cfg(), "USAGE_ID", b"\x00\x02")
+        assert not any(c[0] == "security_access" for c in sess.calls)
+        assert not any(c[0] == "diagnostic_session" for c in sess.calls)
+        assert ("write_did", 0xF01D, b"\x00\x02") in sess.calls
+
+    def test_override_forces_security_on_a_sl0_did(self):
+        sess = FakeSession()
+        odin_service.write_did(sess, _usage_cfg(), "USAGE_ID", b"\x00\x02",
+                               security_level_override=5)
+        assert ("diagnostic_session", 0x02) in sess.calls
+        assert ("security_access", 0, 5) in sess.calls
+        assert ("write_did", 0xF01D, b"\x00\x02") in sess.calls
+
+    def test_override_applies_to_a_raw_id_with_no_write_subspec(self):
+        sess = FakeSession()
+        odin_service.write_did(sess, _usage_cfg(), 0x1234, b"\xaa",
+                               security_level_override=5)
+        assert ("security_access", 0, 5) in sess.calls
+        assert ("write_did", 0x1234, b"\xaa") in sess.calls
+
+    def test_security_false_suppresses_the_override(self):
+        sess = FakeSession()
+        odin_service.write_did(sess, _usage_cfg(), "USAGE_ID", b"\x00\x02",
+                               security=False, security_level_override=5)
+        assert not any(c[0] == "security_access" for c in sess.calls)
+        assert ("write_did", 0xF01D, b"\x00\x02") in sess.calls

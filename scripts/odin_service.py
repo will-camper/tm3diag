@@ -674,15 +674,28 @@ def encode_did_write(cfg, name_or_id, values) -> tuple:
     return name, did_id, _encode_write(entry, values)
 
 
-def write_did(sess, cfg, name_or_id, values, *, security: bool = True) -> dict:
+def write_did(sess, cfg, name_or_id, values, *, security: bool = True,
+              security_level_override: int | None = None) -> dict:
     """WriteDataByIdentifier (0x2E): encode `values` (see encode_did_write), run
     SecurityAccess if the write subspec needs a level, and write. Returns
-    {name, id, hex_id, bytes (hex str), size}."""
+    {name, id, hex_id, bytes (hex str), size}.
+
+    ``security_level_override`` forces SecurityAccess (programming session + the
+    given level) regardless of what the loaded ODJ declares. Some DIDs are written
+    at the bootloader with a higher level than the application descriptor records:
+    e.g. USAGE_ID (0xF01D) is ``security_level 0`` in ``c2000_configurable.odj`` but
+    level 5 at the UDSBoot bootloader. Without the override such a write is sent
+    unauthenticated and the ECU rejects it (NRC 0x33). The override also applies to
+    a raw/by-id DID that has no write subspec at all.
+    """
     name, entry, did_id = _resolve_did(cfg, name_or_id)
     data = _encode_write(entry, values)
     sub = entry.write if entry else None
-    if security and sub is not None:
-        _apply_did_security(sess, sub.security_level)
+    if security:
+        if security_level_override is not None:
+            _apply_did_security(sess, security_level_override)
+        elif sub is not None:
+            _apply_did_security(sess, sub.security_level)
     sess.write_did(did_id, data)
     return {
         "name": name,

@@ -351,9 +351,15 @@ def _did_menu(sess, cfg: NodeConfig, dids: dict[str, OdjEntry]) -> None:
         _print_did_response(name, did_id, bytes.fromhex(res["raw"]), fields)
 
 
-def _did_write_menu(sess, cfg: NodeConfig, dids: dict[str, OdjEntry]) -> None:
+def _did_write_menu(sess, cfg: NodeConfig, dids: dict[str, OdjEntry],
+                    security_level_override: int | None = None) -> None:
     """WriteDataByIdentifier (0x2E). ODJ DIDs with input fields are prompted per
-    field; others (incl. raw hex IDs) take hex bytes. Every write is confirmed."""
+    field; others (incl. raw hex IDs) take hex bytes. Every write is confirmed.
+
+    ``security_level_override`` forces SecurityAccess (programming session + that
+    level) for every write, overriding the level the ODJ declares -- needed for
+    DIDs the bootloader guards more tightly than the application descriptor says
+    (e.g. USAGE_ID 0xF01D: sl=0 in the app ODJ, sl=5 at the bootloader)."""
     import odin_service
 
     from uds_local.client import UdsError
@@ -438,11 +444,18 @@ def _did_write_menu(sess, cfg: NodeConfig, dids: dict[str, OdjEntry]) -> None:
             print("  Aborted.")
             continue
 
-        if sl:
-            print(f"  DID requires security level {sl} — running security access...")
+        effective_sl = security_level_override if security_level_override is not None else sl
+        if effective_sl:
+            if security_level_override is not None and security_level_override != sl:
+                print(f"  Forcing security level {effective_sl} "
+                      f"(ODJ declares {sl}) — running security access...")
+            else:
+                print(f"  DID requires security level {effective_sl} — running security access...")
 
         try:
-            res = odin_service.write_did(sess, cfg, did_id, data)
+            res = odin_service.write_did(
+                sess, cfg, did_id, data,
+                security_level_override=security_level_override)
             print(f"  Wrote {res['hex_id']} ({res['size']} bytes).")
         except UdsError as e:
             _err(f"Error: {e}")
@@ -717,7 +730,8 @@ def _dfu_menu(sess, cfg, artifacts_dir: Path | None, force: bool | None = None) 
         _err(f"Error: {e}")
 
 
-def _main_menu(sess, cfg: NodeConfig, artifacts_dir: Path | None, force: bool = False) -> None:
+def _main_menu(sess, cfg: NodeConfig, artifacts_dir: Path | None, force: bool = False,
+               did_security_level: int | None = None) -> None:
     _setup_completion([
         "dids", "write-did", "routine", "io-control", "board-parts", "clear-dtc",
         "dfu", "dl-probe", "session", "reset", "quit",
@@ -747,7 +761,7 @@ def _main_menu(sess, cfg: NodeConfig, artifacts_dir: Path | None, force: bool = 
         elif cmd == "dids":
             _did_menu(sess, cfg, cfg.dids)
         elif cmd == "write-did":
-            _did_write_menu(sess, cfg, cfg.dids)
+            _did_write_menu(sess, cfg, cfg.dids, did_security_level)
         elif cmd == "routine":
             _routine_menu(sess, cfg, cfg.routines)
         elif cmd == "io-control":
@@ -910,6 +924,12 @@ def main() -> int:
                              "line-clearing, unlike on-screen logs.")
     parser.add_argument("--verbose", "-v", action="store_true", default=False,
                         help="Also emit DEBUG logging to stderr.")
+    parser.add_argument("--did-security-level", type=int, default=None, metavar="N",
+                        help="Force SecurityAccess level N (programming session + SA) for "
+                             "every WriteDataByIdentifier, overriding the level the ODJ "
+                             "declares. Needed for DIDs the bootloader guards more tightly "
+                             "than the application descriptor records, e.g. USAGE_ID 0xF01D "
+                             "(sl=0 in the app ODJ, sl=5 at the bootloader).")
     _cfg.apply_defaults(parser)
     args = parser.parse_args()
 
@@ -1001,7 +1021,8 @@ def _connect_and_run(cfg, node_name, args, artifacts_dir, *, fw, UdsSession) -> 
                     "channel/interface are correct."
                 ))
                 return False
-            _main_menu(sess, cfg, effective_artifacts, force=args.force)
+            _main_menu(sess, cfg, effective_artifacts, force=args.force,
+                       did_security_level=args.did_security_level)
     except KeyboardInterrupt:
         pass
     except BusUnavailableError as e:
